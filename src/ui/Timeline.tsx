@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Captions, Image as ImageIcon, Mic, Music, Plus, Type, Grid3x3, Blend } from 'lucide-react';
+import { Captions, Image as ImageIcon, Lock, LockOpen, Mic, Music, Plus, Trash2, Type, Grid3x3, Blend } from 'lucide-react';
 import {
-  audioDuration, clamp, clipDuration, duration, fmt, freeTrack, MIN, starts,
-  type Asset, type Selection,
+  audioDuration, clamp, clearTrack, clipDuration, duration, fmt, freeTrack, MIN, starts,
+  trackLocked, type Asset, type Selection, type TrackId,
 } from '../core/model';
 import { useEditor, type EditorStore } from './store';
 
@@ -51,6 +51,7 @@ export function Timeline({ store, onAdd, onTransition, onEdit }: {
     let timer: any;
     const mark = () => { interacting = true; };
     const scroll = () => {
+      if (railRef.current) railRef.current.style.transform = `translateY(${-el.scrollTop}px)`;
       if (!interacting || dragging.current) return;
       userScroll.current = performance.now();
       store.engine?.pause();
@@ -100,9 +101,22 @@ export function Timeline({ store, onAdd, onTransition, onEdit }: {
     else store.select(s);
   };
 
+  const lockedSel = (s: Selection) => {
+    const p = store.project;
+    if (s.kind === 'clip') return trackLocked(p, 'video');
+    if (s.kind === 'subtitle') return trackLocked(p, 'subtitle');
+    if (s.kind === 'audio') {
+      const a = p.audios.find(x => x.id === s.id);
+      return !!a && trackLocked(p, `audio:${a.track}`);
+    }
+    const o = p.overlays.find(x => x.id === s.id);
+    return !!o && trackLocked(p, o.kind === 'text' ? 'text' : 'overlay');
+  };
+
   const startTrim = (e: React.PointerEvent, s: Selection, edge: 'left' | 'right') => {
     e.stopPropagation();
     e.preventDefault();
+    if (lockedSel(s)) { store.toast('该轨道已锁定'); return; }
     store.engine?.pause();
     dragging.current = true;
     store.begin();
@@ -186,6 +200,7 @@ export function Timeline({ store, onAdd, onTransition, onEdit }: {
     if (e.pointerType === 'touch' && !isSel(s.kind, s.id)) return;
     if (s.kind === 'clip') return;
     if (!isSel(s.kind, s.id)) return;
+    if (lockedSel(s)) return;
     const originX = e.clientX;
     const original = structuredClone(store.project);
     let moved = false;
@@ -243,7 +258,7 @@ export function Timeline({ store, onAdd, onTransition, onEdit }: {
     select(s);
   };
 
-  const handles = (s: Selection) => isSel(s.kind, s.id) ? (
+  const handles = (s: Selection) => isSel(s.kind, s.id) && !lockedSel(s) ? (
     <>
       <span className="trim left" onPointerDown={e => startTrim(e, s, 'left')} onClick={e => e.stopPropagation()} />
       <span className="trim right" onPointerDown={e => startTrim(e, s, 'right')} onClick={e => e.stopPropagation()} />
@@ -265,8 +280,60 @@ export function Timeline({ store, onAdd, onTransition, onEdit }: {
     return result;
   };
 
+  const overlayRows = rows(visualOverlays);
+  const textRows = rows(textOverlays);
+  const rail: { key: string; label: string; track: TrackId | null; tall?: boolean }[] = [
+    { key: 'video', label: '视频', track: 'video', tall: true },
+    ...overlayRows.map((_, i) => ({ key: 'ov' + i, label: i === 0 ? '贴图' : '', track: i === 0 ? 'overlay' as const : null })),
+    ...textRows.map((_, i) => ({ key: 'tx' + i, label: i === 0 ? '文字' : '', track: i === 0 ? 'text' as const : null })),
+    ...(p.subtitles.length ? [{ key: 'sub', label: '字幕', track: 'subtitle' as const }] : []),
+    ...Array.from({ length: audioTracks }, (_, track) => ({ key: 'au' + track, label: `音频${track + 1}`, track: `audio:${track}` as const })),
+  ];
+
+  const toggleLock = (track: TrackId) => {
+    store.update(d => {
+      const locks = { ...(d.locks || {}), audio: { ...(d.locks?.audio || {}) } };
+      if (track.startsWith('audio:')) {
+        const k = track.slice(6);
+        locks.audio![k] = !locks.audio![k];
+      } else if (track === 'video' || track === 'overlay' || track === 'text' || track === 'subtitle') {
+        locks[track] = !locks[track];
+      }
+      d.locks = locks;
+    });
+  };
+
+  const clear = (track: TrackId, label: string) => {
+    if (trackLocked(store.project, track)) { store.toast('请先解锁该轨道'); return; }
+    if (!window.confirm(`清空${label}上的全部内容？`)) return;
+    store.update(d => clearTrack(d, track));
+    store.select(null);
+  };
+
+  const railRef = useRef<HTMLDivElement>(null);
+
   return (
     <div className="timeline-wrap">
+      <div className="track-rail" aria-hidden={false}>
+        <div className="track-rail-inner" ref={railRef}>
+          <div className="rail-ruler" />
+          {rail.map(row => (
+            <div key={row.key} className={`rail-row ${row.tall ? 'tall' : ''} ${row.track && trackLocked(p, row.track) ? 'locked' : ''}`}>
+              <span>{row.label}</span>
+              {row.track && <>
+                <button aria-label={trackLocked(p, row.track) ? `解锁${row.label}` : `锁定${row.label}`}
+                  onClick={() => toggleLock(row.track!)}>
+                  {trackLocked(p, row.track) ? <Lock size={13} /> : <LockOpen size={13} />}
+                </button>
+                <button aria-label={`清空${row.label}`} onClick={() => clear(row.track!, row.label || '该轨道')}>
+                  <Trash2 size={13} />
+                </button>
+              </>}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="timeline-main">
       <div
         className="timeline"
         ref={ref}
@@ -415,6 +482,7 @@ export function Timeline({ store, onAdd, onTransition, onEdit }: {
         </div>
       </div>
       <div className="playhead" />
+      </div>
       {p.clips.length > 0 && <button className="timeline-add" aria-label="添加素材" onClick={onAdd}><Plus size={21} /></button>}
       <div className="zoom-control">
         <button aria-label="缩小时间轴" onClick={() => setZoom(z => clamp(z / 1.4, 8, 200))}>−</button>

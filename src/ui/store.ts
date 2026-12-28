@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { listAssets, saveProject } from '../core/db';
-import { duration, type Asset, type Project, type Selection } from '../core/model';
+import { duration, editBlocked, type Asset, type Project, type Selection } from '../core/model';
 import type { PreviewEngine } from '../core/preview';
 
 export class EditorStore {
@@ -65,6 +65,11 @@ export class EditorStore {
     const before = this.gesture === null ? JSON.stringify(this.project) : null;
     const next = structuredClone(this.project);
     fn(next);
+    const blocked = editBlocked(this.project, next);
+    if (blocked) {
+      this.toast(blocked);
+      return;
+    }
     this.project = next;
     if (before !== null) this.push(before);
     this.changed();

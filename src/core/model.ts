@@ -141,6 +141,71 @@ export interface Project {
   ducking: boolean;
   cover?: string;
   customCover?: boolean;
+  locks?: TrackLocks;
+}
+
+export interface TrackLocks {
+  video?: boolean;
+  overlay?: boolean;
+  text?: boolean;
+  subtitle?: boolean;
+  audio?: Record<string, boolean>;
+}
+
+export type TrackId = 'video' | 'overlay' | 'text' | 'subtitle' | `audio:${number}`;
+
+export function trackLocked(p: Project, track: TrackId): boolean {
+  const locks = p.locks;
+  if (!locks) return false;
+  if (track.startsWith('audio:')) return !!locks.audio?.[track.slice(6)];
+  return !!locks[track as 'video' | 'overlay' | 'text' | 'subtitle'];
+}
+
+export function selectionTrack(p: Project, s: Selection): TrackId | null {
+  if (s.kind === 'clip') return 'video';
+  if (s.kind === 'subtitle') return 'subtitle';
+  if (s.kind === 'audio') {
+    const a = p.audios.find(x => x.id === s.id);
+    return a ? `audio:${a.track}` : null;
+  }
+  const o = p.overlays.find(x => x.id === s.id);
+  if (!o) return null;
+  return o.kind === 'text' ? 'text' : 'overlay';
+}
+
+export function selectionLocked(p: Project, s: Selection | null): boolean {
+  if (!s) return false;
+  const track = selectionTrack(p, s);
+  return !!track && trackLocked(p, track);
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Returns a message when an edit would change a locked track. */
+export function editBlocked(before: Project, after: Project): string | null {
+  if (trackLocked(before, 'video') && !same(before.clips, after.clips)) return '视频轨道已锁定';
+  if (trackLocked(before, 'subtitle') && !same(before.subtitles, after.subtitles)) return '字幕轨道已锁定';
+  const overlays = (p: Project, text: boolean) => p.overlays.filter(o => (o.kind === 'text') === text);
+  if (trackLocked(before, 'overlay') && !same(overlays(before, false), overlays(after, false))) return '贴图轨道已锁定';
+  if (trackLocked(before, 'text') && !same(overlays(before, true), overlays(after, true))) return '文字轨道已锁定';
+  const tracks = new Set([...before.audios, ...after.audios].map(a => a.track));
+  for (const track of tracks) {
+    if (!trackLocked(before, `audio:${track}`)) continue;
+    const pick = (p: Project) => p.audios.filter(a => a.track === track);
+    if (!same(pick(before), pick(after))) return `音频轨道 ${track + 1} 已锁定`;
+  }
+  return null;
+}
+
+export function clearTrack(p: Project, track: TrackId) {
+  if (track === 'video') p.clips = [];
+  else if (track === 'overlay') p.overlays = p.overlays.filter(o => o.kind === 'text');
+  else if (track === 'text') p.overlays = p.overlays.filter(o => o.kind !== 'text');
+  else if (track === 'subtitle') p.subtitles = [];
+  else {
+    const n = Number(track.slice(6));
+    p.audios = p.audios.filter(a => a.track !== n);
+  }
 }
 
 export const defaultStyle = (over: Partial<TextStyle> = {}): TextStyle => ({

@@ -19,6 +19,7 @@ export function App() {
   const open = async (p: Project) => {
     try {
       const assets = await listAssets();
+      if (!p.locks) p.locks = {};
       const s = new EditorStore(p, assets);
       s.toast = toast;
       setStore(s);

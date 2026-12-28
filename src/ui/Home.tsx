@@ -108,7 +108,7 @@ export function Home({ onOpen, toast }: { onOpen: (p: Project) => void; toast: (
       </div>
     </section>
 
-    <footer className="home-footer"><ShieldCheck size={14} />本地处理 · 无需账号 · 不上传素材</footer>
+    <footer className="home-footer"><ShieldCheck size={14} />本地保存 · 识别和翻译需你手动开始</footer>
 
     <input ref={restoreRef} type="file" hidden onChange={async e => {
       const f = e.target.files?.[0];
@@ -233,7 +233,7 @@ function SettingsSheet({ onClose, toast }: { onClose: () => void; toast: (s: str
     }}>删除字幕模型</button>
 
     <h3 className="subheading">隐私</h3>
-    <p className="hint">所有视频、照片、音频和项目都保存在当前设备的浏览器存储中。应用不包含统计或广告。只有在你主动使用在线翻译时，字幕文字才会发送给翻译服务。</p>
+    <p className="hint">所有视频、照片、音频和项目都保存在当前设备的浏览器存储中。应用不包含统计或广告。只有在你主动开始云端字幕识别或在线翻译时，才会发送对应的声音或字幕文字。密钥只保存在本机。</p>
     <p className="hint">删除主屏幕上的应用或清除 Safari 网站数据，也会删除本地作品。请通过作品菜单定期备份。</p>
   </Sheet>;
 }

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Languages, Mic, Plus, Scissors, Upload } from 'lucide-react';
 import { MODELS, recognize, type ModelSize } from '../core/asr';
+import {
+  AZURE_REGIONS, defaultSpeech, loadSpeechSettings, recognizeCloud, saveSpeechSettings,
+  type SpeechProvider, type SpeechSettings,
+} from '../core/cloud-asr';
 import type { AudioSourceFilter } from '../core/audio';
 import { shareBlob, safeName } from '../core/backup';
 import { getSetting, setSetting } from '../core/db';
@@ -17,6 +21,8 @@ export function SubtitlePanel({ store }: { store: EditorStore }) {
     p.subtitles.length ? 'list' : 'auto',
   );
   const [model, setModel] = useState<ModelSize>('base');
+  const [speech, setSpeech] = useState<SpeechSettings>(defaultSpeech);
+  const [speechReady, setSpeechReady] = useState(false);
   const [language, setLanguage] = useState('zh');
   const [source, setSource] = useState<AudioSourceFilter>('all');
   const [mirror, setMirror] = useState(false);
@@ -32,8 +38,13 @@ export function SubtitlePanel({ store }: { store: EditorStore }) {
 
   useEffect(() => {
     getSetting<TranslationSettings>('translation').then(s => { if (s) setSettings(s); }).catch(() => {});
+    loadSpeechSettings().then(s => { setSpeech(s); setSpeechReady(true); }).catch(() => setSpeechReady(true));
     return () => abort.current?.abort();
   }, []);
+
+  useEffect(() => {
+    if (speechReady) void saveSpeechSettings(speech);
+  }, [speech, speechReady]);
 
   const run = async (fn: (signal: AbortSignal) => Promise<void>) => {
     if (abort.current) return;
@@ -55,8 +66,13 @@ export function SubtitlePanel({ store }: { store: EditorStore }) {
     if (!p.clips.length) throw new Error('请先添加视频或照片');
     if (p.subtitles.length && !window.confirm('识别结果将替换当前字幕，是否继续？')) return;
     setJob({ value: 0, text: '正在提取声音' });
-    const subs = await recognize(structuredClone(p), store.assets, { model, language, source, mirror },
-      (value, text) => setJob({ value, text }), signal);
+    await saveSpeechSettings(speech);
+    const subs = speech.provider === 'local'
+      ? await recognize(structuredClone(p), store.assets, { model, language, source, mirror },
+        (value, text) => setJob({ value, text }), signal)
+      : await recognizeCloud(structuredClone(p), store.assets, {
+        provider: speech.provider, language, source, settings: speech,
+      }, (value, text) => setJob({ value, text }), signal);
     store.update(d => { d.subtitles = subs; });
     store.toast(`已生成 ${subs.length} 条字幕`);
     setTab('list');
@@ -102,9 +118,31 @@ export function SubtitlePanel({ store }: { store: EditorStore }) {
     {error && <div className="error">{error}</div>}
 
     {tab === 'auto' && <>
-      <Field label="识别模型">
-        <Choices value={model} onChange={setModel} options={MODELS.map(m => ({ value: m.id, label: <><b>{m.name}</b><small>{m.size}</small></> }))} />
+      <Field label="识别服务">
+        <Choices value={speech.provider} onChange={(provider: SpeechProvider) => setSpeech({ ...speech, provider })} options={[
+          { value: 'google', label: 'Google' },
+          { value: 'azure', label: 'Microsoft' },
+          { value: 'local', label: '本机离线' },
+        ]} />
       </Field>
+      {speech.provider === 'google' && <Field label="Google API 密钥">
+        <input className="input" type="password" autoComplete="off" value={speech.googleKey}
+          onChange={e => setSpeech({ ...speech, googleKey: e.target.value })} placeholder="来自 Google AI Studio" />
+      </Field>}
+      {speech.provider === 'azure' && <>
+        <Field label="Microsoft 语音密钥">
+          <input className="input" type="password" autoComplete="off" value={speech.azureKey}
+            onChange={e => setSpeech({ ...speech, azureKey: e.target.value })} />
+        </Field>
+        <Field label="区域">
+          <select value={speech.azureRegion} onChange={e => setSpeech({ ...speech, azureRegion: e.target.value })}>
+            {AZURE_REGIONS.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </Field>
+      </>}
+      {speech.provider === 'local' && <Field label="识别模型">
+        <Choices value={model} onChange={setModel} options={MODELS.map(m => ({ value: m.id, label: <><b>{m.name}</b><small>{m.size}</small></> }))} />
+      </Field>}
       <div className="two-col">
         <Field label="语言">
           <select value={language} onChange={e => setLanguage(e.target.value)}>
@@ -121,13 +159,21 @@ export function SubtitlePanel({ store }: { store: EditorStore }) {
           </select>
         </Field>
       </div>
-      <Toggle label="使用镜像下载模型" hint="无法连接默认下载源时开启" checked={mirror} onChange={setMirror} />
-      <p className="hint">首次使用需要下载模型。语音只在这台 iPhone 上识别，下载后可离线使用。</p>
+      {speech.provider === 'local' && <Toggle label="使用镜像下载模型" hint="无法连接默认下载源时开启" checked={mirror} onChange={setMirror} />}
+      <p className="hint privacy-note">{speech.provider === 'local'
+        ? '本机识别需要先下载模型，语音不会离开这台设备。'
+        : '开始识别后，当前作品的声音会发送到你选择的识别服务。视频画面不会上传，密钥只保存在本机。'}</p>
       <button className="btn primary wide" disabled={!!job} onClick={auto}><Mic size={17} />生成自动字幕</button>
       <button className="btn wide" onClick={() => setTab('list')}>手动添加字幕</button>
     </>}
 
     {tab === 'list' && <>
+      {p.subtitles.length > 0 && <button className="btn wide danger" onClick={() => {
+        if (window.confirm(`清空全部 ${p.subtitles.length} 条字幕？`)) {
+          store.update(d => { d.subtitles = []; });
+          store.select(null);
+        }
+      }}>清空全部字幕</button>}
       <div className="button-row">
         <button className="btn" onClick={() => {
           const total = duration(p);

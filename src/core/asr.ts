@@ -57,6 +57,10 @@ export async function recognize(
     { type: 'transcribe', model: opts.model, language: opts.language, mirror: opts.mirror, audio },
     onProgress, signal, [audio.buffer],
   );
+  return phrasesToSubtitles(chunks, total);
+}
+
+export function phrasesToSubtitles(chunks: { start: number; end: number; text: string }[], total: number): Subtitle[] {
   const out: Subtitle[] = [];
   for (const c of chunks) {
     const cjk = /[\u3040-\u30ff\u4e00-\u9fff]/.test(c.text);
